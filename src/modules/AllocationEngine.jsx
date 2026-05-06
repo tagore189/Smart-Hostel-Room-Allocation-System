@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Play, RotateCcw, Plus, Server, FileText, CheckCircle2, XCircle, Trash2 } from 'lucide-react';
 import { cn } from '../utils/cn';
@@ -15,6 +15,7 @@ export default function AllocationEngine() {
   const [isSimulating, setIsSimulating] = useState(false);
   const [stepSpeed, setStepSpeed] = useState(1000);
   const [logs, setLogs] = useState([]);
+  const simulatingRef = useRef(false);
 
   // Form states
   const [newServerCap, setNewServerCap] = useState('');
@@ -53,6 +54,7 @@ export default function AllocationEngine() {
   };
 
   const resetSimulation = () => {
+    simulatingRef.current = false;
     setServers(prev => prev.map(s => ({ ...s, used: 0, blocks: [] })));
     setFiles(prev => prev.map(f => ({ ...f, status: 'pending', serverId: null })));
     setLogs([]);
@@ -65,6 +67,7 @@ export default function AllocationEngine() {
       return;
     }
     
+    simulatingRef.current = true;
     setIsSimulating(true);
     addLog(`Starting ${algorithm === 'first-fit' ? 'First Fit' : 'Best Fit'} allocation simulation...`);
     
@@ -72,7 +75,7 @@ export default function AllocationEngine() {
     let currentFiles = JSON.parse(JSON.stringify(files));
 
     for (let i = 0; i < currentFiles.length; i++) {
-      if (!isSimulating) break;
+      if (!simulatingRef.current) break;
       const file = currentFiles[i];
       if (file.status !== 'pending') continue;
 
@@ -111,6 +114,7 @@ export default function AllocationEngine() {
       await new Promise(resolve => setTimeout(resolve, stepSpeed));
     }
     
+    simulatingRef.current = false;
     setIsSimulating(false);
     setAllocationAlgorithmUsed(algorithm);
     setAllocationRanOnce(true);

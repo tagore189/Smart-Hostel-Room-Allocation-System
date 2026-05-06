@@ -196,12 +196,8 @@ export default function AnalyticsPanel() {
                   <YAxis stroke="#64748b" />
                   <RechartsTooltip contentStyle={{ backgroundColor: '#1e293b', borderColor: '#334155', borderRadius: '8px' }} />
                   <Legend />
-                  {faultsTrend.some(d => d.fifo > 0) && (
-                    <Line type="monotone" dataKey="fifo" stroke="#ef4444" strokeWidth={3} name="FIFO Faults" dot={{ r: 4 }} activeDot={{ r: 8 }} />
-                  )}
-                  {faultsTrend.some(d => d.lru > 0) && (
-                    <Line type="monotone" dataKey="lru" stroke="#10b981" strokeWidth={3} name="LRU Faults" dot={{ r: 4 }} activeDot={{ r: 8 }} />
-                  )}
+                  <Line type="monotone" dataKey="faults" stroke="#ef4444" strokeWidth={3} name={`${faultsTrend[0]?.algorithm || 'Cache'} Faults`} dot={{ r: 4 }} activeDot={{ r: 8 }} />
+                  <Line type="monotone" dataKey="hits" stroke="#10b981" strokeWidth={3} name={`${faultsTrend[0]?.algorithm || 'Cache'} Hits`} dot={{ r: 4 }} activeDot={{ r: 8 }} />
                 </LineChart>
               </ResponsiveContainer>
             ) : (

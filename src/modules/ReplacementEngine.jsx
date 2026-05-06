@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Play, RotateCcw, Cpu, List, Crosshair, ArrowRightCircle, Plus, Trash2 } from 'lucide-react';
+import { Play, Pause, RotateCcw, Cpu, List, Crosshair, ArrowRightCircle, Plus, Trash2 } from 'lucide-react';
 import { cn } from '../utils/cn';
 import { useSimulation } from '../context/SimulationContext';
 
@@ -12,10 +12,17 @@ export default function ReplacementEngine() {
   const [cacheSize, setCacheSize] = useState(4);
   const [cache, setCache] = useState([]);
   const [isSimulating, setIsSimulating] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
   const [currentIndex, setCurrentIndex] = useState(-1);
   const [hits, setLocalHits] = useState(0);
   const [misses, setLocalMisses] = useState(0);
   const [history, setHistory] = useState([]);
+  const [validationError, setValidationError] = useState('');
+
+  // Refs for simulation control — avoids stale closure issues
+  const simulatingRef = useRef(false);
+  const pausedRef = useRef(false);
+  const pauseResolverRef = useRef(null);
 
   // Inputs
   const [newRequest, setNewRequest] = useState('');
@@ -23,14 +30,22 @@ export default function ReplacementEngine() {
 
   const handleAddRequest = (e) => {
     e.preventDefault();
-    if (newRequest === '' || isNaN(newRequest)) return;
+    setValidationError('');
+    if (newRequest === '' || isNaN(newRequest)) {
+      setValidationError('Please enter a valid page number.');
+      return;
+    }
     setRequests(prev => [...prev, Number(newRequest)]);
     setNewRequest('');
   };
 
   const handleSetCacheSize = (e) => {
     e.preventDefault();
-    if (newCacheSize === '' || isNaN(newCacheSize) || Number(newCacheSize) <= 0) return;
+    setValidationError('');
+    if (newCacheSize === '' || isNaN(newCacheSize) || Number(newCacheSize) <= 0) {
+      setValidationError('Cache size must be a positive number.');
+      return;
+    }
     setCacheSize(Number(newCacheSize));
     setNewCacheSize('');
     resetSimulation();
@@ -47,23 +62,97 @@ export default function ReplacementEngine() {
     resetSimulation();
   };
 
-  const resetSimulation = () => {
+  const resetSimulation = useCallback(() => {
+    // Stop any running simulation
+    simulatingRef.current = false;
+    pausedRef.current = false;
+    // If paused, resolve the pause promise so the loop can exit
+    if (pauseResolverRef.current) {
+      pauseResolverRef.current();
+      pauseResolverRef.current = null;
+    }
+
     setCache([]);
     setCurrentIndex(-1);
     setLocalHits(0);
     setLocalMisses(0);
     setHistory([]);
     setIsSimulating(false);
+    setIsPaused(false);
+    setValidationError('');
     
     // Update global context
     setCacheHits(0);
     setCacheMisses(0);
     setReplacementFaultsTrend([]);
-  };
+  }, [setCacheHits, setCacheMisses, setReplacementFaultsTrend]);
+
+  // Wait helper that respects pause and cancel
+  const waitStep = useCallback((ms) => {
+    return new Promise((resolve) => {
+      const timeout = setTimeout(async () => {
+        // After the delay, check if we're paused
+        while (pausedRef.current && simulatingRef.current) {
+          await new Promise((r) => { pauseResolverRef.current = r; });
+        }
+        resolve();
+      }, ms);
+
+      // If simulation is cancelled during wait, resolve immediately
+      const checkCancel = setInterval(() => {
+        if (!simulatingRef.current) {
+          clearTimeout(timeout);
+          clearInterval(checkCancel);
+          resolve();
+        }
+      }, 50);
+    });
+  }, []);
+
+  const togglePause = useCallback(() => {
+    if (!simulatingRef.current) return;
+
+    if (pausedRef.current) {
+      // Resume
+      pausedRef.current = false;
+      setIsPaused(false);
+      if (pauseResolverRef.current) {
+        pauseResolverRef.current();
+        pauseResolverRef.current = null;
+      }
+    } else {
+      // Pause
+      pausedRef.current = true;
+      setIsPaused(true);
+    }
+  }, []);
 
   const runSimulation = async () => {
-    resetSimulation();
+    if (requests.length === 0) {
+      setValidationError('Add at least one page request before starting.');
+      return;
+    }
+    if (cacheSize <= 0) {
+      setValidationError('Set a valid cache size first.');
+      return;
+    }
+
+    // Reset state before starting
+    setCache([]);
+    setCurrentIndex(-1);
+    setLocalHits(0);
+    setLocalMisses(0);
+    setHistory([]);
+    setCacheHits(0);
+    setCacheMisses(0);
+    setReplacementFaultsTrend([]);
+    setValidationError('');
+
+    // Set refs BEFORE any await
+    simulatingRef.current = true;
+    pausedRef.current = false;
     setIsSimulating(true);
+    setIsPaused(false);
     
     let currentCache = [];
     let currentHits = 0;
@@ -73,7 +162,8 @@ export default function ReplacementEngine() {
     let trend = [];
 
     for (let i = 0; i < requests.length; i++) {
-      if (!isSimulating) break;
+      // Check cancellation via ref (not stale state)
+      if (!simulatingRef.current) break;
       
       setCurrentIndex(i);
       const page = requests[i];
@@ -86,7 +176,7 @@ export default function ReplacementEngine() {
       if (isHit) {
         action = 'hit';
         currentHits++;
-        usageCounter[page] = i; // Update LRU
+        usageCounter[page] = i; // Update LRU timestamp
       } else {
         currentMisses++;
         if (currentCache.length < cacheSize) {
@@ -101,7 +191,7 @@ export default function ReplacementEngine() {
             // Find least recently used
             let lruPage = currentCache[0];
             let minUsed = usageCounter[lruPage];
-            for(let p of currentCache) {
+            for (let p of currentCache) {
               if (usageCounter[p] < minUsed) {
                 minUsed = usageCounter[p];
                 lruPage = p;
@@ -109,14 +199,21 @@ export default function ReplacementEngine() {
             }
             replaced = lruPage;
             currentCache = currentCache.map(p => p === lruPage ? page : p);
+            delete usageCounter[lruPage];
           }
           usageCounter[page] = i;
         }
       }
 
       currentHistory.push({ action, page, replaced });
-      trend.push({ time: `Step ${i+1}`, fifo: algorithm === 'fifo' ? currentMisses : 0, lru: algorithm === 'lru' ? currentMisses : 0 }); // Simplistic trend for analytics
+      trend.push({
+        time: `Step ${i + 1}`,
+        faults: currentMisses,
+        hits: currentHits,
+        algorithm: algorithm.toUpperCase(),
+      });
       
+      // Update React state for live visualization
       setCache([...currentCache]);
       setLocalHits(currentHits);
       setLocalMisses(currentMisses);
@@ -127,14 +224,25 @@ export default function ReplacementEngine() {
       setCacheMisses(currentMisses);
       setReplacementFaultsTrend([...trend]);
       
-      await new Promise(r => setTimeout(r, 800));
+      // Wait with pause/cancel support
+      await waitStep(800);
+
+      // Check cancellation again after wait
+      if (!simulatingRef.current) break;
     }
     
-    setCurrentIndex(-1);
+    // Finalize
+    if (simulatingRef.current) {
+      setCurrentIndex(-1);
+      setReplacementAlgorithmUsed(algorithm);
+      setReplacementRanOnce(true);
+      setReplacementHistory([...currentHistory]);
+    }
+
+    simulatingRef.current = false;
+    pausedRef.current = false;
     setIsSimulating(false);
-    setReplacementAlgorithmUsed(algorithm);
-    setReplacementRanOnce(true);
-    setReplacementHistory([...currentHistory]);
+    setIsPaused(false);
   };
 
   const hitRatio = (hits + misses) === 0 ? 0 : Math.round((hits / (hits + misses)) * 100);
@@ -149,13 +257,15 @@ export default function ReplacementEngine() {
             <div className="flex bg-surfaceHighlight/50 p-1 rounded-lg">
               <button 
                 onClick={() => setAlgorithm('fifo')}
-                className={cn("px-4 py-1.5 rounded-md text-sm font-medium transition-colors", algorithm === 'fifo' ? "bg-secondary text-white shadow-md" : "text-slate-400 hover:text-slate-200")}
+                disabled={isSimulating}
+                className={cn("px-4 py-1.5 rounded-md text-sm font-medium transition-colors disabled:opacity-50", algorithm === 'fifo' ? "bg-secondary text-white shadow-md" : "text-slate-400 hover:text-slate-200")}
               >
                 FIFO
               </button>
               <button 
                 onClick={() => setAlgorithm('lru')}
-                className={cn("px-4 py-1.5 rounded-md text-sm font-medium transition-colors", algorithm === 'lru' ? "bg-secondary text-white shadow-md" : "text-slate-400 hover:text-slate-200")}
+                disabled={isSimulating}
+                className={cn("px-4 py-1.5 rounded-md text-sm font-medium transition-colors disabled:opacity-50", algorithm === 'lru' ? "bg-secondary text-white shadow-md" : "text-slate-400 hover:text-slate-200")}
               >
                 LRU
               </button>
@@ -181,20 +291,47 @@ export default function ReplacementEngine() {
         <div className="flex gap-3">
           <button 
             onClick={resetSimulation}
-            disabled={isSimulating}
             className="px-4 py-2 bg-surfaceHighlight hover:bg-slate-600 text-white text-sm font-medium rounded-lg transition-colors border border-slate-600 flex items-center gap-2"
           >
             <RotateCcw className="w-4 h-4" /> Reset
           </button>
-          <button 
-            onClick={runSimulation}
-            disabled={isSimulating || requests.length === 0}
-            className="px-6 py-2 bg-secondary hover:bg-secondary/90 text-white text-sm font-medium rounded-lg transition-colors shadow-lg shadow-secondary/20 flex items-center gap-2 disabled:opacity-50"
-          >
-            <Play className="w-4 h-4 fill-current" /> Start
-          </button>
+          {isSimulating ? (
+            <button 
+              onClick={togglePause}
+              className={cn(
+                "px-6 py-2 text-white text-sm font-medium rounded-lg transition-colors shadow-lg flex items-center gap-2",
+                isPaused 
+                  ? "bg-success hover:bg-success/90 shadow-success/20" 
+                  : "bg-warning hover:bg-warning/90 shadow-warning/20"
+              )}
+            >
+              {isPaused ? <><Play className="w-4 h-4 fill-current" /> Resume</> : <><Pause className="w-4 h-4" /> Pause</>}
+            </button>
+          ) : (
+            <button 
+              onClick={runSimulation}
+              disabled={requests.length === 0}
+              className="px-6 py-2 bg-secondary hover:bg-secondary/90 text-white text-sm font-medium rounded-lg transition-colors shadow-lg shadow-secondary/20 flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Play className="w-4 h-4 fill-current" /> Start
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Validation Error */}
+      <AnimatePresence>
+        {validationError && (
+          <motion.div 
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            className="bg-danger/10 border border-danger/30 text-danger rounded-lg px-4 py-3 text-sm font-medium shrink-0"
+          >
+            ⚠ {validationError}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Input Section */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 shrink-0">
@@ -279,6 +416,9 @@ export default function ReplacementEngine() {
           <h2 className="text-lg font-bold text-white mb-8 flex items-center gap-2 w-full">
             <Cpu className="w-5 h-5 text-secondary" /> Cache Memory (Frames: {cacheSize})
           </h2>
+          {!isSimulating && history.length === 0 && (
+            <div className="text-slate-500 italic text-sm mb-6">Cache is empty. Run a simulation to see frames fill up.</div>
+          )}
           <div className="flex flex-wrap justify-center gap-4">
             {Array.from({ length: cacheSize }).map((_, i) => {
               const page = cache[i];
@@ -314,11 +454,16 @@ export default function ReplacementEngine() {
           <h2 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
             <Crosshair className="w-5 h-5 text-accent" /> Action History
           </h2>
+          {history.length === 0 && (
+            <div className="flex-1 flex items-center justify-center text-slate-500 italic text-sm">
+              No history yet. Start a simulation to see step-by-step results.
+            </div>
+          )}
           <div className="flex-1 overflow-y-auto space-y-3 pr-2 custom-scrollbar">
             <AnimatePresence>
-              {history.map((h, i) => (
+              {[...history].reverse().map((h, i) => (
                 <motion.div
-                  key={`hist-${i}`}
+                  key={`hist-${history.length - 1 - i}`}
                   initial={{ opacity: 0, x: -20 }}
                   animate={{ opacity: 1, x: 0 }}
                   className={cn(
@@ -344,9 +489,9 @@ export default function ReplacementEngine() {
                       )}
                     </div>
                   </div>
-                  <div className="text-xs text-slate-500 font-mono">Step {i+1}</div>
+                  <div className="text-xs text-slate-500 font-mono">Step {history.length - i}</div>
                 </motion.div>
-              )).reverse()}
+              ))}
             </AnimatePresence>
           </div>
         </div>

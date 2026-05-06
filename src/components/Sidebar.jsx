@@ -5,7 +5,7 @@ import {
   HardDrive, 
   Cpu, 
   BarChart3, 
-  Settings,
+
   Cloud
 } from 'lucide-react';
 import { cn } from '../utils/cn';
@@ -56,12 +56,6 @@ export default function Sidebar({ activeModule, setActiveModule }) {
         })}
       </div>
 
-      <div className="p-4 border-t border-slate-700/50">
-        <button className="flex items-center gap-4 px-4 py-3 rounded-xl text-sm font-medium text-slate-400 hover:bg-surfaceHighlight/50 hover:text-slate-200 transition-all w-full group">
-          <Settings className="w-5 h-5 text-slate-500 group-hover:text-slate-300" />
-          System Settings
-        </button>
-      </div>
     </aside>
   );
 }
