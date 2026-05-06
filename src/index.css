@@ -1,0 +1,57 @@
+@import "tailwindcss";
+@config "../tailwind.config.js";
+
+@layer base {
+  body {
+    @apply bg-background text-slate-200 overflow-x-hidden;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  }
+}
+
+@layer components {
+  .glass-panel {
+    @apply bg-surface/90 backdrop-blur-xl border border-slate-700/60 shadow-xl rounded-2xl transition-all duration-300;
+  }
+
+  .glass-panel:hover {
+    @apply border-slate-600/80 shadow-2xl;
+  }
+
+  .glass-card {
+    @apply bg-surfaceHighlight/60 backdrop-blur-md border border-slate-600/40 shadow-lg rounded-xl transition-all duration-300;
+  }
+
+  .glass-card:hover {
+    @apply bg-surfaceHighlight/80;
+  }
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0B1120;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #23314B;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3B82F6;
+}
+
+/* Animations */
+@keyframes float {
+  0% { transform: translateY(0px); }
+  50% { transform: translateY(-10px); }
+  100% { transform: translateY(0px); }
+}
+
+.animate-float {
+  animation: float 6s ease-in-out infinite;
+}
