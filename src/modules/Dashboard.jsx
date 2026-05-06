@@ -1,13 +1,14 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { 
   HardDrive, 
-  Database, 
   Cpu, 
   Activity,
   ArrowRight,
   Server,
-  AlertCircle
+  AlertCircle,
+  Database,
+  Info
 } from 'lucide-react';
 import { 
   AreaChart, 
@@ -16,29 +17,12 @@ import {
   YAxis, 
   CartesianGrid, 
   Tooltip, 
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  Cell
+  ResponsiveContainer
 } from 'recharts';
 import { cn } from '../utils/cn';
+import { useSimulation } from '../context/SimulationContext';
 
-const storageData = [
-  { name: 'Mon', usage: 45 },
-  { name: 'Tue', usage: 52 },
-  { name: 'Wed', usage: 48 },
-  { name: 'Thu', usage: 61 },
-  { name: 'Fri', usage: 59 },
-  { name: 'Sat', usage: 75 },
-  { name: 'Sun', usage: 70 },
-];
-
-const cacheData = [
-  { name: 'Hit', value: 85, color: '#10b981' },
-  { name: 'Miss', value: 15, color: '#ef4444' },
-];
-
-const StatCard = ({ title, value, icon: Icon, trend, trendValue, colorClass, delay }) => (
+const StatCard = ({ title, value, subtitle, icon: Icon, colorClass, delay }) => (
   <motion.div
     initial={{ opacity: 0, y: 20 }}
     animate={{ opacity: 1, y: 0 }}
@@ -50,13 +34,11 @@ const StatCard = ({ title, value, icon: Icon, trend, trendValue, colorClass, del
       <div className="p-3 rounded-lg bg-surfaceHighlight text-white">
         <Icon className="w-5 h-5" />
       </div>
-      <div className={cn(
-        "text-xs font-semibold px-2 py-1 rounded-full",
-        trend === 'up' ? 'text-success bg-success/10' : 
-        trend === 'down' ? 'text-danger bg-danger/10' : 'text-primary bg-primary/10'
-      )}>
-        {trend === 'up' ? '+' : trend === 'down' ? '-' : ''}{trendValue}
-      </div>
+      {subtitle && (
+        <div className="text-xs font-semibold px-2 py-1 rounded-full text-primary bg-primary/10">
+          {subtitle}
+        </div>
+      )}
     </div>
     <div>
       <h3 className="text-slate-400 text-sm font-medium mb-1">{title}</h3>
@@ -66,48 +48,84 @@ const StatCard = ({ title, value, icon: Icon, trend, trendValue, colorClass, del
 );
 
 export default function Dashboard({ onNavigate }) {
+  const {
+    allocationServers, allocationFiles, allocationAlgorithmUsed, allocationRanOnce,
+    cacheHits, cacheMisses, replacementAlgorithmUsed, replacementRanOnce,
+    pagingConfig, pagingPageTable, pagingFrames, pagingRanOnce,
+    replacementFaultsTrend
+  } = useSimulation();
+
+  // ── Computed Allocation Stats ──
+  const totalCapacity = useMemo(() => allocationServers.reduce((a, s) => a + s.capacity, 0), [allocationServers]);
+  const totalUsed = useMemo(() => allocationServers.reduce((a, s) => a + s.used, 0), [allocationServers]);
+  const storageEfficiency = totalCapacity > 0 ? Math.round((totalUsed / totalCapacity) * 100) : 0;
+  const fragmentation = useMemo(() => {
+    const totalFree = allocationServers.reduce((a, s) => a + (s.capacity - s.used), 0);
+    const maxFree = allocationServers.length > 0 ? Math.max(...allocationServers.map(s => s.capacity - s.used)) : 0;
+    return totalFree > 0 ? totalFree - maxFree : 0;
+  }, [allocationServers]);
+  const allocatedCount = allocationFiles.filter(f => f.status === 'allocated').length;
+  const failedCount = allocationFiles.filter(f => f.status === 'failed').length;
+
+  // ── Computed Cache Stats ──
+  const totalCacheOps = cacheHits + cacheMisses;
+  const hitRatio = totalCacheOps > 0 ? Math.round((cacheHits / totalCacheOps) * 100) : 0;
+
+  // ── Computed Paging Stats ──
+  const pagingMapped = pagingPageTable.length;
+  const pagingTotalFrames = pagingConfig.totalFrames || 0;
+  const pagingUsedFrames = pagingFrames.filter(f => f !== null).length;
+
+  // ── Server Utilization Data for Chart ──
+  const serverChartData = useMemo(() => {
+    return allocationServers.map(s => ({
+      name: `Srv ${s.id}`,
+      usage: s.capacity > 0 ? Math.round((s.used / s.capacity) * 100) : 0
+    }));
+  }, [allocationServers]);
+
+  const hasAnyData = allocationRanOnce || replacementRanOnce || pagingRanOnce;
+
   return (
     <div className="space-y-6">
+      {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard 
           title="Total Storage Capacity" 
-          value="128.5 TB" 
+          value={totalCapacity > 0 ? `${totalCapacity} MB` : '—'} 
+          subtitle={allocationRanOnce ? `${storageEfficiency}% used` : 'Not run'}
           icon={HardDrive} 
-          trend="up" 
-          trendValue="2.4%" 
           colorClass="bg-primary"
           delay={0.1}
         />
         <StatCard 
-          title="Active Cache Size" 
-          value="16.0 GB" 
+          title="Cache Hit Ratio" 
+          value={replacementRanOnce ? `${hitRatio}%` : '—'} 
+          subtitle={replacementRanOnce ? `${replacementAlgorithmUsed.toUpperCase()}` : 'Not run'}
           icon={Cpu} 
-          trend="up" 
-          trendValue="0.8%" 
           colorClass="bg-secondary"
           delay={0.2}
         />
         <StatCard 
-          title="Overall Fragmentation" 
-          value="14.2%" 
+          title="Fragmentation" 
+          value={allocationRanOnce ? `${fragmentation} MB` : '—'} 
+          subtitle={allocationRanOnce ? allocationAlgorithmUsed.replace('-', ' ') : 'Not run'}
           icon={AlertCircle} 
-          trend="down" 
-          trendValue="1.5%" 
           colorClass="bg-warning"
           delay={0.3}
         />
         <StatCard 
-          title="Cache Hit Ratio" 
-          value="85.4%" 
+          title="Page Faults" 
+          value={replacementRanOnce ? `${cacheMisses}` : '—'} 
+          subtitle={replacementRanOnce ? `${cacheHits} hits` : 'Not run'}
           icon={Activity} 
-          trend="up" 
-          trendValue="4.2%" 
           colorClass="bg-success"
           delay={0.4}
         />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Storage Utilization Chart */}
         <motion.div 
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
@@ -116,8 +134,12 @@ export default function Dashboard({ onNavigate }) {
         >
           <div className="flex justify-between items-center mb-6">
             <div>
-              <h2 className="text-lg font-bold text-white">Storage Utilization</h2>
-              <p className="text-sm text-slate-400">7-day network storage load</p>
+              <h2 className="text-lg font-bold text-white">Server Utilization</h2>
+              <p className="text-sm text-slate-400">
+                {allocationRanOnce 
+                  ? `${allocationServers.length} servers – ${allocationAlgorithmUsed.replace('-', ' ')} algorithm`
+                  : 'Run an allocation simulation to see data'}
+              </p>
             </div>
             <button 
               onClick={() => onNavigate('allocation')}
@@ -127,27 +149,37 @@ export default function Dashboard({ onNavigate }) {
             </button>
           </div>
           <div className="h-64 min-h-[256px]">
-            <ResponsiveContainer width="100%" height="100%" minHeight={250}>
-              <AreaChart data={storageData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="colorUsage" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3}/>
-                    <stop offset="95%" stopColor="#3b82f6" stopOpacity={0}/>
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
-                <XAxis dataKey="name" stroke="#64748b" tick={{fill: '#64748b', fontSize: 12}} tickLine={false} axisLine={false} />
-                <YAxis stroke="#64748b" tick={{fill: '#64748b', fontSize: 12}} tickLine={false} axisLine={false} />
-                <Tooltip 
-                  contentStyle={{ backgroundColor: '#1e293b', borderColor: '#334155', borderRadius: '8px' }}
-                  itemStyle={{ color: '#e2e8f0' }}
-                />
-                <Area type="monotone" dataKey="usage" stroke="#3b82f6" strokeWidth={3} fillOpacity={1} fill="url(#colorUsage)" />
-              </AreaChart>
-            </ResponsiveContainer>
+            {serverChartData.length > 0 ? (
+              <ResponsiveContainer width="100%" height="100%" minHeight={250}>
+                <AreaChart data={serverChartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="colorUsage" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3}/>
+                      <stop offset="95%" stopColor="#3b82f6" stopOpacity={0}/>
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
+                  <XAxis dataKey="name" stroke="#64748b" tick={{fill: '#64748b', fontSize: 12}} tickLine={false} axisLine={false} />
+                  <YAxis stroke="#64748b" tick={{fill: '#64748b', fontSize: 12}} tickLine={false} axisLine={false} unit="%" />
+                  <Tooltip 
+                    contentStyle={{ backgroundColor: '#1e293b', borderColor: '#334155', borderRadius: '8px' }}
+                    itemStyle={{ color: '#e2e8f0' }}
+                    formatter={(value) => [`${value}%`, 'Usage']}
+                  />
+                  <Area type="monotone" dataKey="usage" stroke="#3b82f6" strokeWidth={3} fillOpacity={1} fill="url(#colorUsage)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="h-full flex flex-col items-center justify-center text-slate-500">
+                <Info className="w-10 h-10 mb-3 opacity-50" />
+                <p className="text-sm">No allocation data yet.</p>
+                <p className="text-xs mt-1">Go to <button onClick={() => onNavigate('allocation')} className="text-primary underline">Storage Allocation</button> and run a simulation.</p>
+              </div>
+            )}
           </div>
         </motion.div>
 
+        {/* Cache Performance */}
         <motion.div 
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
@@ -157,7 +189,9 @@ export default function Dashboard({ onNavigate }) {
           <div className="flex justify-between items-center mb-6">
             <div>
               <h2 className="text-lg font-bold text-white">Cache Performance</h2>
-              <p className="text-sm text-slate-400">Hit vs Miss Ratio</p>
+              <p className="text-sm text-slate-400">
+                {replacementRanOnce ? `${replacementAlgorithmUsed.toUpperCase()} – Hit vs Miss` : 'Run replacement sim first'}
+              </p>
             </div>
             <button 
               onClick={() => onNavigate('replacement')}
@@ -168,39 +202,50 @@ export default function Dashboard({ onNavigate }) {
           </div>
           
           <div className="flex-1 flex flex-col justify-center items-center relative">
-            <div className="w-48 h-48 relative flex items-center justify-center">
-              <svg viewBox="0 0 100 100" className="w-full h-full transform -rotate-90">
-                <circle cx="50" cy="50" r="40" fill="transparent" stroke="#334155" strokeWidth="12" />
-                <circle 
-                  cx="50" cy="50" r="40" 
-                  fill="transparent" 
-                  stroke="#10b981" 
-                  strokeWidth="12" 
-                  strokeDasharray={`${85 * 2.51} 251`} 
-                  strokeLinecap="round" 
-                />
-              </svg>
-              <div className="absolute flex flex-col items-center justify-center">
-                <span className="text-3xl font-bold text-white">85%</span>
-                <span className="text-xs text-slate-400 font-medium">Hit Rate</span>
+            {replacementRanOnce ? (
+              <>
+                <div className="w-48 h-48 relative flex items-center justify-center">
+                  <svg viewBox="0 0 100 100" className="w-full h-full transform -rotate-90">
+                    <circle cx="50" cy="50" r="40" fill="transparent" stroke="#334155" strokeWidth="12" />
+                    <circle 
+                      cx="50" cy="50" r="40" 
+                      fill="transparent" 
+                      stroke="#10b981" 
+                      strokeWidth="12" 
+                      strokeDasharray={`${hitRatio * 2.51} 251`} 
+                      strokeLinecap="round" 
+                    />
+                  </svg>
+                  <div className="absolute flex flex-col items-center justify-center">
+                    <span className="text-3xl font-bold text-white">{hitRatio}%</span>
+                    <span className="text-xs text-slate-400 font-medium">Hit Rate</span>
+                  </div>
+                </div>
+                
+                <div className="flex gap-6 mt-6 w-full justify-center">
+                  <div className="flex items-center gap-2">
+                    <div className="w-3 h-3 rounded-full bg-success"></div>
+                    <span className="text-sm text-slate-300">Hits ({cacheHits})</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className="w-3 h-3 rounded-full bg-surfaceHighlight border border-slate-500"></div>
+                    <span className="text-sm text-slate-300">Misses ({cacheMisses})</span>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="text-center text-slate-500">
+                <Info className="w-10 h-10 mb-3 opacity-50 mx-auto" />
+                <p className="text-sm">No cache data yet.</p>
+                <p className="text-xs mt-1">Run a <button onClick={() => onNavigate('replacement')} className="text-secondary underline">Cache Replacement</button> simulation.</p>
               </div>
-            </div>
-            
-            <div className="flex gap-6 mt-6 w-full justify-center">
-              <div className="flex items-center gap-2">
-                <div className="w-3 h-3 rounded-full bg-success"></div>
-                <span className="text-sm text-slate-300">Hits (85%)</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="w-3 h-3 rounded-full bg-surfaceHighlight border border-slate-500"></div>
-                <span className="text-sm text-slate-300">Misses (15%)</span>
-              </div>
-            </div>
+            )}
           </div>
         </motion.div>
       </div>
       
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Active Server Nodes */}
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
@@ -211,36 +256,44 @@ export default function Dashboard({ onNavigate }) {
             <Server className="w-5 h-5 text-accent" />
             <h2 className="text-lg font-bold text-white">Active Server Nodes</h2>
           </div>
-          <div className="space-y-4">
-            {[
-              { name: 'Node Alpha (SSD)', used: 78, status: 'Healthy', color: 'bg-accent' },
-              { name: 'Node Beta (SSD)', used: 45, status: 'Healthy', color: 'bg-primary' },
-              { name: 'Node Gamma (HDD)', used: 92, status: 'Warning', color: 'bg-warning' },
-            ].map((node, i) => (
-              <div key={i} className="bg-surfaceHighlight/30 rounded-lg p-3">
-                <div className="flex justify-between items-center mb-2">
-                  <span className="text-sm font-medium text-slate-200">{node.name}</span>
-                  <span className={cn(
-                    "text-xs px-2 py-0.5 rounded-full",
-                    node.status === 'Healthy' ? 'text-success bg-success/10' : 'text-warning bg-warning/10'
-                  )}>{node.status}</span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className="flex-1 h-2 bg-slate-700/50 rounded-full overflow-hidden">
-                    <motion.div 
-                      initial={{ width: 0 }}
-                      animate={{ width: `${node.used}%` }}
-                      transition={{ duration: 1, delay: 0.8 + (i * 0.1) }}
-                      className={cn("h-full rounded-full", node.color)}
-                    />
+          {allocationServers.length > 0 ? (
+            <div className="space-y-4">
+              {allocationServers.map((node, i) => {
+                const usedPct = node.capacity > 0 ? Math.round((node.used / node.capacity) * 100) : 0;
+                return (
+                  <div key={node.id} className="bg-surfaceHighlight/30 rounded-lg p-3">
+                    <div className="flex justify-between items-center mb-2">
+                      <span className="text-sm font-medium text-slate-200">Server {node.id} ({node.capacity}MB)</span>
+                      <span className={cn(
+                        "text-xs px-2 py-0.5 rounded-full",
+                        usedPct > 85 ? 'text-warning bg-warning/10' : 'text-success bg-success/10'
+                      )}>{usedPct > 85 ? 'High Load' : 'Healthy'}</span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <div className="flex-1 h-2 bg-slate-700/50 rounded-full overflow-hidden">
+                        <motion.div 
+                          initial={{ width: 0 }}
+                          animate={{ width: `${usedPct}%` }}
+                          transition={{ duration: 1, delay: 0.8 + (i * 0.1) }}
+                          className={cn("h-full rounded-full", usedPct > 85 ? 'bg-warning' : 'bg-accent')}
+                        />
+                      </div>
+                      <span className="text-xs text-slate-400 w-8">{usedPct}%</span>
+                    </div>
                   </div>
-                  <span className="text-xs text-slate-400 w-8">{node.used}%</span>
-                </div>
-              </div>
-            ))}
-          </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="text-center text-slate-500 py-6">
+              <Info className="w-8 h-8 mb-2 opacity-50 mx-auto" />
+              <p className="text-sm">No servers configured.</p>
+              <p className="text-xs mt-1">Go to <button onClick={() => onNavigate('allocation')} className="text-primary underline">Storage Allocation</button> to add servers.</p>
+            </div>
+          )}
         </motion.div>
 
+        {/* CTA Panel */}
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
@@ -251,16 +304,27 @@ export default function Dashboard({ onNavigate }) {
             <div className="p-3 bg-primary/20 text-primary rounded-xl mb-4">
               <Database className="w-8 h-8" />
             </div>
-            <h2 className="text-xl font-bold text-white mb-2">Ready to Simulate?</h2>
+            <h2 className="text-xl font-bold text-white mb-2">
+              {hasAnyData ? 'Simulation Active' : 'Ready to Simulate?'}
+            </h2>
             <p className="text-slate-400 text-sm mb-6 max-w-sm">
-              Explore memory management algorithms including First Fit, Best Fit, FIFO, and LRU in a visual, interactive environment.
+              {hasAnyData 
+                ? 'Your simulation data is live. All metrics above are computed from your latest runs. Explore another module or re-run to update.'
+                : 'Explore memory management algorithms including First Fit, Best Fit, FIFO, and LRU in a visual, interactive environment.'
+              }
             </p>
-            <div className="flex gap-3">
+            <div className="flex gap-3 flex-wrap">
               <button 
                 onClick={() => onNavigate('allocation')}
                 className="px-4 py-2 bg-primary hover:bg-primary/90 text-white text-sm font-medium rounded-lg transition-colors shadow-lg shadow-primary/20"
               >
-                Start Allocation
+                Storage Allocation
+              </button>
+              <button 
+                onClick={() => onNavigate('paging')}
+                className="px-4 py-2 bg-accent hover:bg-accent/90 text-white text-sm font-medium rounded-lg transition-colors shadow-lg shadow-accent/20"
+              >
+                Paging Simulator
               </button>
               <button 
                 onClick={() => onNavigate('replacement')}
